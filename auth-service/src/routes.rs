@@ -3,14 +3,24 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use sqlx::PgPool;
 
-use crate::{auth, services};
+use crate::{auth, services, state::AppState};
 
-pub fn app() -> Router {
-    Router::new()
-        // Auth routes
-        .route("/signin", post(auth::sign_in))
-        // Protected routes
+pub fn app(pool: PgPool) -> Router {
+    let state = AppState { db: pool };
+
+    let public = Router::new()
+        .route("/signup", post(auth::sign_up))
+        .route("/users", get(services::list_users))
+        .route("/signin", post(auth::sign_in));
+
+    let protected = Router::new()
         .route("/protected", get(services::hello))
-        .route_layer(middleware::from_fn(auth::authorize))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::authorize,
+        ));
+
+    public.merge(protected).with_state(state)
 }

@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    extract::{Json, Request},
+    extract::{Json, Request, State},
     http::{self, Response, StatusCode},
     middleware::Next,
     response::IntoResponse,
@@ -12,11 +12,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::schema::{AuthResponse, LoginUserSchema, User};
+use crate::{
+    db,
+    schema::{AuthResponse, LoginUserSchema, SignUpResponse, SignUpUserSchema},
+    state::AppState,
+};
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Claims {
-    pub sub: String, // user_id
+    pub sub: String,
     pub exp: usize,
     pub iat: usize,
 }
@@ -36,15 +40,48 @@ impl IntoResponse for AuthError {
     }
 }
 
-pub fn hash_password(password: &str) -> Result<String, bcrypt::BcryptError> {
-    hash(password, DEFAULT_COST)
+pub fn hash_pin(pin: &str) -> Result<String, bcrypt::BcryptError> {
+    hash(pin, DEFAULT_COST)
 }
 
-pub fn verify_password(password: &str, password_hash: &str) -> Result<bool, bcrypt::BcryptError> {
-    verify(password, password_hash)
+pub fn verify_pin(pin: &str, pin_hash: &str) -> Result<bool, bcrypt::BcryptError> {
+    verify(pin, pin_hash)
 }
 
-pub fn encode_jwt(user_id: String) -> Result<String, StatusCode> {
+pub fn validate_name(name: &str) -> Result<String, AuthError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AuthError {
+            message: "Name is required".to_string(),
+            status_code: StatusCode::BAD_REQUEST,
+        });
+    }
+    if name.len() > 255 {
+        return Err(AuthError {
+            message: "Name must be at most 255 characters".to_string(),
+            status_code: StatusCode::BAD_REQUEST,
+        });
+    }
+    Ok(name.to_string())
+}
+
+pub fn validate_pin(pin: &str) -> Result<(), AuthError> {
+    if pin.len() < 4 || pin.len() > 6 {
+        return Err(AuthError {
+            message: "PIN must be between 4 and 6 digits".to_string(),
+            status_code: StatusCode::BAD_REQUEST,
+        });
+    }
+    if !pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err(AuthError {
+            message: "PIN must contain only digits".to_string(),
+            status_code: StatusCode::BAD_REQUEST,
+        });
+    }
+    Ok(())
+}
+
+pub fn encode_jwt(user_id: Uuid) -> Result<String, StatusCode> {
     let secret = std::env::var("JWT_SECRET").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let now = Utc::now();
@@ -52,7 +89,7 @@ pub fn encode_jwt(user_id: String) -> Result<String, StatusCode> {
     let iat = now.timestamp() as usize;
 
     let claims = Claims {
-        sub: user_id,
+        sub: user_id.to_string(),
         exp,
         iat,
     };
@@ -80,7 +117,11 @@ pub fn generate_refresh_token() -> String {
     Uuid::new_v4().to_string()
 }
 
-pub async fn authorize(mut req: Request, next: Next) -> Result<Response<Body>, AuthError> {
+pub async fn authorize(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response<Body>, AuthError> {
     let auth_header = req
         .headers()
         .get(http::header::AUTHORIZATION)
@@ -116,8 +157,17 @@ pub async fn authorize(mut req: Request, next: Next) -> Result<Response<Body>, A
         status_code: StatusCode::UNAUTHORIZED,
     })?;
 
-    let current_user = retrieve_user_by_id(&token_data.claims.sub)
+    let user_id = Uuid::parse_str(&token_data.claims.sub).map_err(|_| AuthError {
+        message: "Invalid token subject".to_string(),
+        status_code: StatusCode::UNAUTHORIZED,
+    })?;
+
+    let current_user = db::find_user_by_id(&state.db, user_id)
         .await
+        .map_err(|_| AuthError {
+            message: "Database error".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?
         .ok_or(AuthError {
             message: "You are not an authorized user".to_string(),
             status_code: StatusCode::UNAUTHORIZED,
@@ -128,45 +178,94 @@ pub async fn authorize(mut req: Request, next: Next) -> Result<Response<Body>, A
     Ok(next.run(req).await)
 }
 
-pub async fn sign_in(
-    Json(user_data): Json<LoginUserSchema>,
-) -> Result<Json<AuthResponse>, StatusCode> {
-    let user = retrieve_user_by_email(&user_data.email)
+pub async fn sign_up(
+    State(state): State<AppState>,
+    Json(payload): Json<SignUpUserSchema>,
+) -> Result<Json<SignUpResponse>, AuthError> {
+    let name = validate_name(&payload.name)?;
+    validate_pin(&payload.pin)?;
+
+    if db::find_user_by_name(&state.db, &name)
         .await
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-
-    let is_valid_password = verify_password(&user_data.password, &user.password_hash)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if !is_valid_password {
-        return Err(StatusCode::UNAUTHORIZED);
+        .map_err(|_| AuthError {
+            message: "Database error".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?
+        .is_some()
+    {
+        return Err(AuthError {
+            message: "A user with this name already exists".to_string(),
+            status_code: StatusCode::CONFLICT,
+        });
     }
 
-    let access_token = encode_jwt(user.id.clone())?;
+    let pin_hash = hash_pin(&payload.pin).map_err(|_| AuthError {
+        message: "Failed to hash PIN".to_string(),
+        status_code: StatusCode::INTERNAL_SERVER_ERROR,
+    })?;
+
+    let user = db::insert_user(&state.db, &name, &pin_hash)
+        .await
+        .map_err(|e| {
+            if let sqlx::Error::Database(db_err) = &e {
+                if db_err.constraint().is_some() {
+                    return AuthError {
+                        message: "A user with this name already exists".to_string(),
+                        status_code: StatusCode::CONFLICT,
+                    };
+                }
+            }
+            AuthError {
+                message: "Database error".to_string(),
+                status_code: StatusCode::INTERNAL_SERVER_ERROR,
+            }
+        })?;
+
+    Ok(Json(SignUpResponse {
+        id: user.id,
+        name: user.name,
+        created_at: user.created_at,
+    }))
+}
+
+pub async fn sign_in(
+    State(state): State<AppState>,
+    Json(user_data): Json<LoginUserSchema>,
+) -> Result<Json<AuthResponse>, AuthError> {
+    let name = validate_name(&user_data.name)?;
+    validate_pin(&user_data.pin)?;
+
+    let user = db::find_user_by_name(&state.db, &name)
+        .await
+        .map_err(|_| AuthError {
+            message: "Database error".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?
+        .ok_or(AuthError {
+            message: "Invalid name or PIN".to_string(),
+            status_code: StatusCode::UNAUTHORIZED,
+        })?;
+
+    let is_valid_pin = verify_pin(&user_data.pin, &user.pin_hash).map_err(|_| AuthError {
+        message: "Failed to verify PIN".to_string(),
+        status_code: StatusCode::INTERNAL_SERVER_ERROR,
+    })?;
+
+    if !is_valid_pin {
+        return Err(AuthError {
+            message: "Invalid name or PIN".to_string(),
+            status_code: StatusCode::UNAUTHORIZED,
+        });
+    }
+
+    let access_token = encode_jwt(user.id).map_err(|_| AuthError {
+        message: "Failed to create access token".to_string(),
+        status_code: StatusCode::INTERNAL_SERVER_ERROR,
+    })?;
     let refresh_token = generate_refresh_token();
 
     Ok(Json(AuthResponse {
         access_token,
         refresh_token,
     }))
-}
-
-// Replace this with your real DB function
-async fn retrieve_user_by_email(email: &str) -> Option<User> {
-    Some(User {
-        id: "user_123".to_string(),
-        email: email.to_string(),
-        password_hash: "$2b$12$Gwf0uvxH3L7JLfo0CC/NCOoijK2vQ/wbgP.LeNup8vj6gg31IiFkm".to_string(),
-        created_at: Utc::now(),
-    })
-}
-
-// Replace this with your real DB function
-async fn retrieve_user_by_id(user_id: &str) -> Option<User> {
-    Some(User {
-        id: user_id.to_string(),
-        email: "myemail@gmail.com".to_string(),
-        password_hash: "$2b$12$Gwf0uvxH3L7JLfo0CC/NCOoijK2vQ/wbgP.LeNup8vj6gg31IiFkm".to_string(),
-        created_at: Utc::now(),
-    })
 }

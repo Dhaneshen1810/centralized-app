@@ -1,5 +1,5 @@
 # ---------- Build Stage ----------
-    FROM rust:1.75 as builder
+    FROM rust:1.95 as builder
 
     WORKDIR /app
     
@@ -12,9 +12,10 @@
     
     # Copy actual source
     COPY src ./src
+    COPY migrations ./migrations
     
-    # Build real app
-    RUN cargo build --release
+    # Force rebuild after replacing the stub main (see rust-lang docker issue #870)
+    RUN touch src/main.rs && cargo build --release
     
     # ---------- Runtime Stage ----------
     FROM debian:bookworm-slim

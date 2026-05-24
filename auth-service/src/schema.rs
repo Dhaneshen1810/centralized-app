@@ -1,16 +1,17 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Serialize, Deserialize, Debug)]
-pub struct RegisterUserSchema {
-    pub email: String,
-    pub password: String,
+pub struct SignUpUserSchema {
+    pub name: String,
+    pub pin: String,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct LoginUserSchema {
-    pub email: String,
-    pub password: String,
+    pub name: String,
+    pub pin: String,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -21,17 +22,32 @@ pub struct AuthResponse {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct User {
-    pub id: String,
-    pub email: String,
-    pub password_hash: String,
+    pub id: Uuid,
+    pub name: String,
+    pub pin_hash: String,
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Serialize, Debug)]
+pub struct UserPublic {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<User> for UserPublic {
+    fn from(user: User) -> Self {
+        Self {
+            id: user.id,
+            name: user.name,
+            created_at: user.created_at,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
-pub struct RefreshToken {
-    pub id: String,
-    pub user_id: String,
-    pub token: String,
-    pub expires_at: DateTime<Utc>,
+pub struct SignUpResponse {
+    pub id: Uuid,
+    pub name: String,
     pub created_at: DateTime<Utc>,
 }
