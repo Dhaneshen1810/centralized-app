@@ -1,0 +1,19 @@
+.DS_Store
+
+# auth-service (Rust)
+auth-service/target/
+auth-service/.env
+auth-service/.env.*
+
+# auth-client (Next.js)
+auth-client/node_modules/
+auth-client/.next/
+auth-client/.env*.local
+auth-client/.vercel/
+auth-client/.snowflake/
+auth-client/.v0-trash/
+
+# v0 sandbox internal files
+auth-client/__v0_runtime_loader.js
+auth-client/__v0_devtools.tsx
+auth-client/__v0_jsx-dev-runtime.ts
