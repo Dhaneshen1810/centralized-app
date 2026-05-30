@@ -6,7 +6,7 @@ use axum::{
     response::IntoResponse,
 };
 use bcrypt::{hash, verify, DEFAULT_COST};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, TokenData, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -21,6 +21,7 @@ use crate::{
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Claims {
     pub sub: String,
+    pub sid: String,
     pub exp: usize,
     pub iat: usize,
 }
@@ -81,15 +82,20 @@ pub fn validate_pin(pin: &str) -> Result<(), AuthError> {
     Ok(())
 }
 
-pub fn encode_jwt(user_id: Uuid) -> Result<String, StatusCode> {
+pub fn encode_jwt(
+    user_id: Uuid,
+    session_id: Uuid,
+    expires_at: DateTime<Utc>,
+) -> Result<String, StatusCode> {
     let secret = std::env::var("JWT_SECRET").map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     let now = Utc::now();
-    let exp = (now + Duration::hours(24)).timestamp() as usize;
+    let exp = expires_at.timestamp() as usize;
     let iat = now.timestamp() as usize;
 
     let claims = Claims {
         sub: user_id.to_string(),
+        sid: session_id.to_string(),
         exp,
         iat,
     };
@@ -111,10 +117,6 @@ pub fn decode_jwt(jwt: &str) -> Result<TokenData<Claims>, StatusCode> {
         &Validation::default(),
     )
     .map_err(|_| StatusCode::UNAUTHORIZED)
-}
-
-pub fn generate_refresh_token() -> String {
-    Uuid::new_v4().to_string()
 }
 
 pub async fn authorize(
@@ -161,6 +163,29 @@ pub async fn authorize(
         message: "Invalid token subject".to_string(),
         status_code: StatusCode::UNAUTHORIZED,
     })?;
+
+    let session_id = Uuid::parse_str(&token_data.claims.sid).map_err(|_| AuthError {
+        message: "Invalid token session".to_string(),
+        status_code: StatusCode::UNAUTHORIZED,
+    })?;
+
+    let session = db::find_session_by_id(&state.db, session_id)
+        .await
+        .map_err(|_| AuthError {
+            message: "Database error".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?
+        .ok_or(AuthError {
+            message: "Session not found".to_string(),
+            status_code: StatusCode::UNAUTHORIZED,
+        })?;
+
+    if session.user_id != user_id || session.expires_at <= Utc::now() {
+        return Err(AuthError {
+            message: "Session expired or invalid".to_string(),
+            status_code: StatusCode::UNAUTHORIZED,
+        });
+    }
 
     let current_user = db::find_user_by_id(&state.db, user_id)
         .await
@@ -258,14 +283,22 @@ pub async fn sign_in(
         });
     }
 
-    let access_token = encode_jwt(user.id).map_err(|_| AuthError {
-        message: "Failed to create access token".to_string(),
-        status_code: StatusCode::INTERNAL_SERVER_ERROR,
-    })?;
-    let refresh_token = generate_refresh_token();
+    let expires_at = Utc::now() + Duration::hours(24);
+    let session = db::insert_session(&state.db, user.id, expires_at)
+        .await
+        .map_err(|_| AuthError {
+            message: "Failed to create session".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?;
+
+    let access_token =
+        encode_jwt(user.id, session.id, session.expires_at).map_err(|_| AuthError {
+            message: "Failed to create access token".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?;
 
     Ok(Json(AuthResponse {
         access_token,
-        refresh_token,
+        refresh_token: session.id.to_string(),
     }))
 }
