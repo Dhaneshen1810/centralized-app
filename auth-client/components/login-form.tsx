@@ -1,27 +1,50 @@
-"use client"
+"use client";
 
-import { useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import Image from "next/image"
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import Image from "next/image";
 
 export function LoginForm() {
-  const [isLoading, setIsLoading] = useState(false)
-  const [user, setUser] = useState("nidhi")
-  const [pin, setPin] = useState("")
+  const router = useRouter();
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [user, setUser] = useState("Nidhi");
+  const [pin, setPin] = useState("");
 
   async function onSubmit(e: React.FormEvent) {
-    e.preventDefault()
-    setIsLoading(true)
-    
-    // Simulate API call
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    
-    setIsLoading(false)
+    e.preventDefault();
+    setIsLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch("/api/auth/signin", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: user,
+          pin,
+        }),
+      });
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error ?? "Unable to sign in");
+      }
+
+      router.push("/welcome");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to sign in");
+    } finally {
+      setIsLoading(false);
+    }
   }
 
-  const isPinValid = pin.length >= 4 && pin.length <= 6
+  const isPinValid = pin.length >= 4 && pin.length <= 6;
 
   return (
     <div className="w-full max-w-md space-y-6">
@@ -43,7 +66,7 @@ export function LoginForm() {
             <PawPrintIcon className="size-5" />
           </div>
         </div>
-        
+
         <div className="space-y-1 text-center">
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">
             Hold on there, hooman!
@@ -57,7 +80,10 @@ export function LoginForm() {
       <form onSubmit={onSubmit} className="space-y-5">
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="user" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <Label
+              htmlFor="user"
+              className="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+            >
               Who goes there?
             </Label>
             <select
@@ -68,14 +94,19 @@ export function LoginForm() {
               disabled={isLoading}
               className="flex h-12 w-full rounded-md border border-border bg-card px-4 text-foreground ring-offset-background transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <option value="" disabled>Pick your name...</option>
-              <option value="dhan">Dhan</option>
-              <option value="nidhi">Nidhi</option>
+              <option value="" disabled>
+                Pick your name...
+              </option>
+              <option value="Dhan">Dhan</option>
+              <option value="Nidhi">Nidhi</option>
             </select>
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="pin" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <Label
+              htmlFor="pin"
+              className="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+            >
               Secret Sniff Code
             </Label>
             <Input
@@ -87,8 +118,8 @@ export function LoginForm() {
               placeholder="Enter 4-6 digit PIN"
               value={pin}
               onChange={(e) => {
-                const value = e.target.value.replace(/\D/g, "")
-                setPin(value)
+                const value = e.target.value.replace(/\D/g, "");
+                setPin(value);
               }}
               required
               disabled={isLoading}
@@ -96,8 +127,12 @@ export function LoginForm() {
             />
             {pin.length > 0 && !isPinValid && (
               <p className="text-xs text-muted-foreground">
-                *examines clues* Need {pin.length < 4 ? `${4 - pin.length} more` : "fewer"} digits...
+                *examines clues* Need{" "}
+                {pin.length < 4 ? `${4 - pin.length} more` : "fewer"} digits...
               </p>
+            )}
+            {error && (
+              <p className="text-xs font-medium text-destructive">{error}</p>
             )}
           </div>
         </div>
@@ -125,7 +160,7 @@ export function LoginForm() {
         </p>
       </form>
     </div>
-  )
+  );
 }
 
 function PawPrintIcon({ className }: { className?: string }) {
@@ -142,7 +177,7 @@ function PawPrintIcon({ className }: { className?: string }) {
       <circle cx="9" cy="6" r="2" />
       <circle cx="15" cy="6" r="2" />
     </svg>
-  )
+  );
 }
 
 function LoaderIcon({ className }: { className?: string }) {
@@ -159,5 +194,5 @@ function LoaderIcon({ className }: { className?: string }) {
     >
       <path d="M21 12a9 9 0 1 1-6.219-8.56" />
     </svg>
-  )
+  );
 }
