@@ -1,5 +1,6 @@
 import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
+import { Button } from "@/components/ui/button"
 
 type CurrentUserResponse = {
   id: string
@@ -18,7 +19,7 @@ async function getCurrentUser() {
   let response: Response
 
   try {
-    response = await fetch(`${authServiceUrl}/protected`, {
+    response = await fetch(`${authServiceUrl}/me`, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
@@ -43,10 +44,15 @@ export default async function WelcomePage() {
   }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
+    <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background p-4">
       <h1 className="text-3xl font-semibold tracking-tight text-foreground">
         Welcome, {user.name}
       </h1>
+      <form action="/api/auth/signout" method="post">
+        <Button type="submit" variant="outline">
+          Sign out
+        </Button>
+      </form>
     </main>
   )
 }

@@ -7,10 +7,20 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Image from "next/image";
 
-export function LoginForm() {
+type LoginFormProps = {
+  clientId?: string;
+  redirectUri?: string;
+  requestError?: string;
+};
+
+export function LoginForm({
+  clientId,
+  redirectUri,
+  requestError = "",
+}: LoginFormProps) {
   const router = useRouter();
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(requestError);
   const [user, setUser] = useState("Nidhi");
   const [pin, setPin] = useState("");
 
@@ -28,6 +38,8 @@ export function LoginForm() {
         body: JSON.stringify({
           name: user,
           pin,
+          client_id: clientId,
+          redirect_uri: redirectUri,
         }),
       });
 
@@ -36,7 +48,14 @@ export function LoginForm() {
         throw new Error(body?.error ?? "Unable to sign in");
       }
 
-      router.push("/welcome");
+      const body = (await response.json()) as { redirect_uri?: string };
+      const destination = body.redirect_uri ?? "/welcome";
+
+      if (destination.startsWith("/")) {
+        router.push(destination);
+      } else {
+        window.location.assign(destination);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to sign in");
     } finally {
@@ -139,7 +158,7 @@ export function LoginForm() {
 
         <Button
           type="submit"
-          disabled={isLoading || !isPinValid}
+          disabled={isLoading || !isPinValid || Boolean(requestError)}
           className="h-12 w-full text-sm font-medium uppercase tracking-wider"
         >
           {isLoading ? (

@@ -12,12 +12,21 @@ pub struct SignUpUserSchema {
 pub struct LoginUserSchema {
     pub name: String,
     pub pin: String,
+    pub client_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct AuthResponse {
     pub access_token: String,
     pub refresh_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct TokenExchangeSchema {
+    pub client_id: String,
+    pub code: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -26,6 +35,17 @@ pub struct Session {
     pub user_id: Uuid,
     pub expires_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct AuthorizationCode {
+    pub code: Uuid,
+    pub client_id: String,
+    pub user_id: Uuid,
+    pub session_id: Uuid,
+    pub expires_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+    pub used_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

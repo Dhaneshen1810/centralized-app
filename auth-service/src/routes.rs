@@ -13,10 +13,12 @@ pub fn app(pool: PgPool) -> Router {
     let public = Router::new()
         .route("/signup", post(auth::sign_up))
         .route("/users", get(services::list_users))
-        .route("/signin", post(auth::sign_in));
+        .route("/signin", post(auth::sign_in))
+        .route("/token", post(auth::exchange_token));
 
     let protected = Router::new()
-        .route("/protected", get(services::hello))
+        .route("/me", get(services::current_user))
+        .route("/protected", get(services::current_user))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::authorize,

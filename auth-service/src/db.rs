@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use chrono::{DateTime, Utc};
 
-use crate::schema::{Session, User};
+use crate::schema::{AuthorizationCode, Session, User};
 
 pub async fn connect(database_url: &str) -> Result<PgPool, sqlx::Error> {
     PgPoolOptions::new()
@@ -116,6 +116,54 @@ pub async fn find_session_by_id(
     Ok(row.map(|r| row_to_session(&r)))
 }
 
+pub async fn insert_authorization_code(
+    pool: &PgPool,
+    client_id: &str,
+    user_id: Uuid,
+    session_id: Uuid,
+    expires_at: DateTime<Utc>,
+) -> Result<AuthorizationCode, sqlx::Error> {
+    let row = sqlx::query(
+        r#"
+        INSERT INTO authorization_codes (client_id, user_id, session_id, expires_at)
+        VALUES ($1, $2, $3, $4)
+        RETURNING code, client_id, user_id, session_id, expires_at, created_at, used_at
+        "#,
+    )
+    .bind(client_id)
+    .bind(user_id)
+    .bind(session_id)
+    .bind(expires_at)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row_to_authorization_code(&row))
+}
+
+pub async fn consume_authorization_code(
+    pool: &PgPool,
+    client_id: &str,
+    code: Uuid,
+) -> Result<Option<AuthorizationCode>, sqlx::Error> {
+    let row = sqlx::query(
+        r#"
+        UPDATE authorization_codes
+        SET used_at = NOW()
+        WHERE code = $1
+            AND client_id = $2
+            AND used_at IS NULL
+            AND expires_at > NOW()
+        RETURNING code, client_id, user_id, session_id, expires_at, created_at, used_at
+        "#,
+    )
+    .bind(code)
+    .bind(client_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|r| row_to_authorization_code(&r)))
+}
+
 fn row_to_user(row: &sqlx::postgres::PgRow) -> User {
     User {
         id: row.get("id"),
@@ -131,5 +179,17 @@ fn row_to_session(row: &sqlx::postgres::PgRow) -> Session {
         user_id: row.get("user_id"),
         expires_at: row.get("expires_at"),
         created_at: row.get("created_at"),
+    }
+}
+
+fn row_to_authorization_code(row: &sqlx::postgres::PgRow) -> AuthorizationCode {
+    AuthorizationCode {
+        code: row.get("code"),
+        client_id: row.get("client_id"),
+        user_id: row.get("user_id"),
+        session_id: row.get("session_id"),
+        expires_at: row.get("expires_at"),
+        created_at: row.get("created_at"),
+        used_at: row.get("used_at"),
     }
 }

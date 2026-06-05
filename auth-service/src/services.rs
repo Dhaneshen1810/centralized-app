@@ -13,7 +13,7 @@ struct UserResponse {
     name: String,
 }
 
-pub async fn hello(Extension(current_user): Extension<User>) -> impl IntoResponse {
+pub async fn current_user(Extension(current_user): Extension<User>) -> impl IntoResponse {
     Json(UserResponse {
         id: current_user.id.to_string(),
         name: current_user.name,

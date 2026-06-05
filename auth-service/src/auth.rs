@@ -14,9 +14,13 @@ use uuid::Uuid;
 
 use crate::{
     db,
-    schema::{AuthResponse, LoginUserSchema, SignUpResponse, SignUpUserSchema},
+    schema::{
+        AuthResponse, LoginUserSchema, SignUpResponse, SignUpUserSchema, TokenExchangeSchema,
+    },
     state::AppState,
 };
+
+const ACCEPTED_CLIENT_IDS: [&str; 2] = ["expenses", "workout"];
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Claims {
@@ -80,6 +84,19 @@ pub fn validate_pin(pin: &str) -> Result<(), AuthError> {
         });
     }
     Ok(())
+}
+
+pub fn validate_client_id(client_id: &str) -> Result<String, AuthError> {
+    let client_id = client_id.trim();
+
+    if ACCEPTED_CLIENT_IDS.contains(&client_id) {
+        return Ok(client_id.to_string());
+    }
+
+    Err(AuthError {
+        message: "Unknown client application".to_string(),
+        status_code: StatusCode::BAD_REQUEST,
+    })
 }
 
 pub fn encode_jwt(
@@ -297,8 +314,82 @@ pub async fn sign_in(
             status_code: StatusCode::INTERNAL_SERVER_ERROR,
         })?;
 
+    let code = if let Some(client_id) = user_data.client_id {
+        let client_id = validate_client_id(&client_id)?;
+        let code_expires_at = Utc::now() + Duration::minutes(5);
+        let authorization_code = db::insert_authorization_code(
+            &state.db,
+            &client_id,
+            user.id,
+            session.id,
+            code_expires_at,
+        )
+        .await
+        .map_err(|_| AuthError {
+            message: "Failed to create authorization code".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?;
+
+        Some(authorization_code.code.to_string())
+    } else {
+        None
+    };
+
     Ok(Json(AuthResponse {
         access_token,
         refresh_token: session.id.to_string(),
+        code,
+    }))
+}
+
+pub async fn exchange_token(
+    State(state): State<AppState>,
+    Json(payload): Json<TokenExchangeSchema>,
+) -> Result<Json<AuthResponse>, AuthError> {
+    let client_id = validate_client_id(&payload.client_id)?;
+    let code = Uuid::parse_str(&payload.code).map_err(|_| AuthError {
+        message: "Invalid authorization code".to_string(),
+        status_code: StatusCode::BAD_REQUEST,
+    })?;
+
+    let authorization_code = db::consume_authorization_code(&state.db, &client_id, code)
+        .await
+        .map_err(|_| AuthError {
+            message: "Database error".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?
+        .ok_or(AuthError {
+            message: "Invalid or expired authorization code".to_string(),
+            status_code: StatusCode::UNAUTHORIZED,
+        })?;
+
+    let session = db::find_session_by_id(&state.db, authorization_code.session_id)
+        .await
+        .map_err(|_| AuthError {
+            message: "Database error".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?
+        .ok_or(AuthError {
+            message: "Session not found".to_string(),
+            status_code: StatusCode::UNAUTHORIZED,
+        })?;
+
+    if session.user_id != authorization_code.user_id || session.expires_at <= Utc::now() {
+        return Err(AuthError {
+            message: "Session expired or invalid".to_string(),
+            status_code: StatusCode::UNAUTHORIZED,
+        });
+    }
+
+    let access_token =
+        encode_jwt(session.user_id, session.id, session.expires_at).map_err(|_| AuthError {
+            message: "Failed to create access token".to_string(),
+            status_code: StatusCode::INTERNAL_SERVER_ERROR,
+        })?;
+
+    Ok(Json(AuthResponse {
+        access_token,
+        refresh_token: session.id.to_string(),
+        code: None,
     }))
 }
